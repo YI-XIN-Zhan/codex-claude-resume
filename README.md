@@ -1,16 +1,17 @@
 # codex-claude-resume
 
-A manual workflow for resuming Claude Code tasks with Codex after a usage-limit reset.
+A manual workflow for resuming an existing Claude Desktop or CLI conversation with Codex after a subscription usage-limit reset.
 
 **Report the limit → schedule one check → resume the same session → pause again.**
 
-This repo contains instructions and prompt templates, not a standalone app.
+The repository includes the [Codex skill](research-with-claude/SKILL.md), its CLI runner, and the Desktop retry helper. Codex schedules the wake-up. The helper records which conversation and reset window may receive a retry.
 
 ## Requirements
 
 - Codex with native scheduling and access to your local Claude Code work.
 - Claude Code signed in with your subscription; paid extra usage disabled.
 - Your computer awake and online, with Codex and Claude available when the check runs.
+- Python 3.10 or newer on macOS or Linux for the bundled tools. Desktop recovery also needs access to the original, unlocked window.
 
 ## Quick start
 
@@ -26,7 +27,8 @@ cd codex-claude-resume
 Paste into a Codex chat:
 
 ```text
-Read README.md and templates/codex-resume-prompt.md.
+Read research-with-claude/SKILL.md and templates/codex-resume-prompt.md in this checkout.
+Use the recovery rules and helper scripts from this directory.
 Set up this workflow for my existing Claude Code task.
 Confirm the original session and that paid extra usage is off.
 Create local state from examples/state.example.json.
@@ -39,14 +41,14 @@ Return to the same chat and send:
 
 ```text
 Claude hit its usage limit. Please arrange a resume.
-Task: [task name and CLI session or Desktop Code conversation]
+Task: [task name and original Desktop conversation or CLI session]
 Reset time: [date, time, and timezone shown by Claude]
 Check one minute after reset, continue the same task, then pause again.
 ```
 
 Replace the bracketed fields. Codex should confirm the booking or explain why it cannot schedule it.
 
-Report each new limit manually. Only one session can have a pending booking. Codex checks allowance before resuming and preserves drafts, questions, and already running or completed work.
+Report each new limit manually. Only one session can have a pending booking. A confirmed reset time gives one check 60 seconds later. An unknown reset leaves the schedule paused. On Desktop, Codex uses the latest interrupted turn’s quota-specific retry button when available. It leaves drafts, questions and active work alone. If the Mac is locked, unlock it and request another check in the same Codex chat.
 
 **Cancel:** “Cancel the pending Claude resume.”
 
@@ -54,7 +56,7 @@ Report each new limit manually. Only one session can have a pending booking. Cod
 
 ## Status
 
-A controlled test passed: scheduled Codex wake-up and continuation of the same Claude CLI session in non-interactive mode. **Real quota recovery and Desktop Code automation remain unverified.** See the [test report](docs/testing.md).
+A controlled test covered scheduled wake-up and continuation of the same non-interactive CLI session. An existing Claude Desktop Chat also resumed after a real subscription reset through the retry button in the interrupted response. Desktop Code and interactive terminal input have separate verification status. See the [CLI test report](docs/testing.md).
 
 Local state and credentials stay on your computer. Setup and scheduled runs still consume model usage. Detailed rules are in the [prompt template](templates/codex-resume-prompt.md).
 

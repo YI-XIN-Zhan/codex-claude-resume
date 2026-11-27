@@ -45,3 +45,15 @@ This was a separate, non-interactive CLI test using test-specific instructions. 
 Desktop Code automation and input into an existing interactive terminal remain unverified. The original research conversation and its unsent draft were untouched.
 
 Private transcripts, account details, session IDs, and local paths remain outside this repository.
+
+## November 27 offline regression coverage
+
+From the repository root, run the tests on macOS or Linux:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+The installed Codex skill was exercised with a synthetic Claude executable and temporary copies of Desktop event records. The CLI cases check that unknown or unverified reset times cause zero authentication and model calls, stale wake-ups cannot claim a later window, and confirmed instructions are omitted from a same-session continuation. An early rejection that consumed input without acknowledging it keeps those instructions eligible for redelivery.
+
+The Desktop cases cover a quota-specific retry already recorded as delivered, a conversation that resumed independently, and a locked Mac. Ten simultaneous callbacks for the same conversation and reset window can obtain only one dispatch claim. These tests exercise the local decision to permit a GUI action; they do not click a live Claude window or use the subscription.

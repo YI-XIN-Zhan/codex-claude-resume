@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codex 監管 × Claude 寫程式"
+  short_description: "由 Codex 規劃與驗收、Claude 寫程式，支援訂閱額度中斷續作"
+  default_prompt: "使用 $research-with-claude，先和我整理計畫，再把程式實作交給本機 Claude Code，由 Codex 負責監管、測試與驗收。"
