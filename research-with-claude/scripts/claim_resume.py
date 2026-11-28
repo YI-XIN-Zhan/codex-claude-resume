@@ -127,13 +127,14 @@ def check_current(path, surface, conversation, reset, wake, prompt, observed):
     if surface == CHAT and "conversation_url" in session:
         require(session["conversation_url"] == event["conversation_url"], "registered conversation URL changed")
     receipt = session.get("last_dispatch_evidence")
+    receipt_at = None
     if receipt is not None:
-        require(isinstance(receipt, dict) and instant(receipt.get("verified_at")) < detected,
-                "session has current or unconfirmed dispatch evidence")
+        require(isinstance(receipt, dict), "invalid session dispatch evidence")
+        receipt_at = instant(receipt.get("verified_at"))
+        require(receipt_at <= detected, "session has current dispatch evidence")
     # The registry may retain a previous window's receipt and cumulative attempts.
     attempts = session.get("resume_attempts")
-    require(type(attempts) is int and attempts >= 0 and (attempts == 0 or receipt is not None),
-            "session attempts cannot be attributed")
+    require(type(attempts) is int and attempts >= 0, "invalid session attempt count")
 
     limit = state.get("max_resume_attempts_per_session", 12)
     require(type(limit) is int and limit > 0, "invalid session attempt limit")
@@ -157,13 +158,51 @@ def check_current(path, surface, conversation, reset, wake, prompt, observed):
         else:
             require(other_reset < reset and instant(other.get("detected_at")) < detected,
                     "a newer quota event exists")
-            count = other.get("resume_attempts")
-            require(type(count) is int and count >= 0, "invalid past attempt count")
-            if other.get("resume_sent") or other.get("pending_dispatch") is not None or other.get("dispatch_verified_at"):
-                count = max(count, 1)
-            stamp = window_stamp(other_reset)
-            history[stamp] = max(count, history.get(stamp, 0))
-    return limit, attempts, history
+            history.setdefault(window_stamp(other_reset), []).append(other)
+    return limit, attempts, receipt_at, detected, history
+
+
+def past_attempts(events, reservation, detected):
+    """Count this window once and reconcile an uncertain action against its own archive."""
+    reset = instant(events[0]["quota_reset_at"])
+    count = 0
+    action_times = []
+    work_times = []
+    receipts = []
+    sent = False
+    has_pending = reservation is not None
+    if reservation is not None:
+        action_times.append(instant(reservation.get("claimed_at")))
+    for event in events:
+        attempts = event.get("resume_attempts")
+        require(type(attempts) is int and attempts >= 0, "invalid past attempt count")
+        pending = event.get("pending_dispatch")
+        has_pending = has_pending or pending is not None
+        sent = sent or event.get("resume_sent") is True
+        count = max(count, attempts)
+        if isinstance(pending, dict) and "attempted_at" in pending:
+            action_times.append(instant(pending["attempted_at"]))
+        work = event.get("observed_resume")
+        if isinstance(work, dict) and work.get("observed_at") is not None:
+            work_times.append(work["observed_at"])
+        receipt = event.get("last_dispatch_evidence")
+        if isinstance(receipt, dict) and receipt.get("verified_at") is not None:
+            receipts.append(receipt["verified_at"])
+        if event.get("dispatch_verified_at"):
+            receipts.append(event["dispatch_verified_at"])
+    if not (count or receipts or has_pending or sent):
+        return 0, False
+    since = max([reset, *action_times])
+    require(since < detected, "previous dispatch overlaps the current quota stop")
+    verified = [instant(t) for t in receipts]
+    # A direct rejection can simultaneously confirm delivery and identify the next stop.
+    confirmed_at_stop = detected in verified and bool(action_times or sent)
+    # Older events may record confirmed delivery with only resume_sent=true.
+    legacy_delivery = sent and not has_pending and not receipts
+    delivered = confirmed_at_stop or legacy_delivery or any(since < t < detected for t in verified)
+    require(delivered or (action_times and any(since < instant(t) < detected for t in work_times)),
+            "previous dispatch remains unconfirmed")
+    return max(count, 1), confirmed_at_stop
 
 
 def sync_directory(path):
@@ -184,7 +223,8 @@ def claim(args):
     require(prompt.strip() and args.conversation_id.strip(), "missing visible conversation or latest turn")
     reset, wake = instant(args.reset_at), instant(args.wake_at)
     observed = {}
-    limit, attempts, history = check_current(path, args.surface, args.conversation_id, reset, wake, prompt, observed)
+    limit, attempts, receipt_at, detected, history = check_current(
+        path, args.surface, args.conversation_id, reset, wake, prompt, observed)
 
     monitor = path.parent.parent.parent
     claims = monitor / "dispatch-claims"
@@ -198,16 +238,24 @@ def claim(args):
     directory = os.open(claims, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX)
+        prior_claims = {}
+        last_number = 0
         for entry in claims.iterdir():
             if entry.name.startswith(prefix):
                 require(entry != marker, "this conversation and reset window already have a dispatch claim")
                 prior = read(entry, observed)
                 number = prior.get("attempt_number")
                 require(type(number) is int and number > 0, "existing dispatch claim has unknown attempt number")
-                attempts = max(attempts, number)
+                last_number = max(last_number, number)
                 stamp = entry.stem[len(prefix):]
-                history[stamp] = max(1, history.get(stamp, 0))
-        number = max(attempts, sum(history.values())) + 1
+                require(stamp in history, "prior dispatch claim has no matching archived window")
+                prior_claims[stamp] = prior
+        reconciled = [past_attempts(events, prior_claims.get(stamp), detected) for stamp, events in history.items()]
+        archived_attempts = sum(count for count, _ in reconciled)
+        if receipt_at == detected:
+            require(sum(at_stop for _, at_stop in reconciled) == 1, "current receipt is not tied to one prior action")
+        require(receipt_at is not None or attempts <= archived_attempts, "session attempts cannot be attributed")
+        number = max(attempts, last_number, archived_attempts) + 1
         require(number <= limit, "session attempt limit reached")
         reservation = {"event_id": path.parent.name, "surface": args.surface,
                        ID_FIELD[args.surface]: args.conversation_id, "quota_reset_at": reset.isoformat(),

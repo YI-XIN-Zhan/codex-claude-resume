@@ -69,6 +69,23 @@ class DesktopClaimTests(unittest.TestCase):
         write(path, event)
         return path
 
+    def claim_at_historical_wake(self):
+        result = self.claim()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        marker = Path(json.loads(result.stdout)["claim_path"])
+        # Advance a synthetic timeline while preserving the real helper's claim format.
+        write(marker, dict(json.loads(marker.read_text()), claimed_at=WAKE))
+        return marker
+
+    def book_later_window(self, **session_changes):
+        detected = "2020-04-15T13:20:00Z"
+        reset, wake = "2020-04-15T13:30:00Z", "2020-04-15T13:31:00Z"
+        event = self.duplicate(detected_at=detected, quota_reset_at=reset, next_wake_at=wake)
+        self.state.update(active_resume_event_path=str(event), next_wake_at=wake)
+        self.session.update(event_path=str(event), quota_reset_at=reset, **session_changes)
+        self.store_state()
+        return {"event": event, "reset": reset, "wake": wake}
+
     def test_first_callback_owns_one_action_replayed_by_a_different_event_dir(self):
         winner = self.claim()
         self.assertEqual(winner.returncode, 0, winner.stderr + winner.stdout)
@@ -154,6 +171,71 @@ class DesktopClaimTests(unittest.TestCase):
         self.store_state()
         self.assertEqual(self.claim().returncode, 0)
 
+    def test_independent_work_after_uncertain_action_allows_only_the_new_window(self):
+        marker = self.claim_at_historical_wake()
+        archived_claim = marker.read_bytes()
+        attempted = "2020-04-15T12:32:00Z"
+        pending = {"attempted_at": attempted}
+        old = dict(self.record, status="needs_attention", pending_dispatch=pending, resume_attempts=1)
+        write(self.event, old)
+        self.refused()
+
+        callback = self.book_later_window(resume_attempts=1)
+        for observation in [None, WAKE, attempted, "2020-04-15T13:20:00Z"]:
+            with self.subTest(observation=observation):
+                write(self.event, dict(old, observed_resume={"observed_at": observation}))
+                self.refused(**callback)
+        write(self.event, dict(old, observed_resume={"observed_at": "2020-04-15T12:40:00Z"}))
+        new_claim = self.claim(**callback)
+        self.assertEqual(new_claim.returncode, 0, new_claim.stdout)
+        second = Path(json.loads(new_claim.stdout)["claim_path"])
+        self.assertEqual(json.loads(second.read_bytes())["attempt_number"], 2)
+        self.assertEqual(json.loads(Path(json.loads(new_claim.stdout)["claim_path"]).read_text())["attempt_number"], 2)
+        self.refused(**callback)
+        self.refused()
+        self.assertEqual(marker.read_bytes(), archived_claim)
+        archive = json.loads(self.event.read_text())
+        self.assertEqual(archive["pending_dispatch"], pending)
+        self.assertFalse(archive["resume_sent"])
+
+    def test_uncertain_claim_without_reconciled_work_blocks_a_later_window(self):
+        self.claim_at_historical_wake()
+        self.refused(**self.book_later_window())
+
+    def test_prior_delivery_can_be_verified_by_an_immediate_new_quota_rejection(self):
+        self.claim_at_historical_wake()
+        stopped = "2020-04-15T13:20:00Z"
+        callback = self.book_later_window(resume_attempts=1, last_dispatch_evidence={"verified_at": stopped})
+        pending = dict(self.record, status="needs_attention", pending_dispatch={"attempted_at": WAKE})
+        # The session timestamp alone cannot tell which action was delivered.
+        write(self.event, dict(pending, observed_resume={"observed_at": "2020-04-15T12:40:00Z"}))
+        self.refused(**callback)
+        # The immediate rejection itself is the old action's delivery receipt.
+        write(self.event, dict(pending, last_dispatch_evidence={"verified_at": stopped}))
+        result = self.claim(**callback)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.refused(**callback)
+
+    def test_pending_without_a_dated_receipt_cannot_use_a_legacy_sent_flag(self):
+        old = self.duplicate(detected_at="2020-04-14T11:00:00Z", quota_reset_at="2020-04-14T12:30:00Z",
+                             next_wake_at="2020-04-14T12:31:00Z", status="needs_attention",
+                             pending_dispatch={"attempted_at": "2020-04-14T12:32:00Z"})
+        previous = json.loads(old.read_text())
+        write(self.events / "sample-C/event.json", dict(previous, event_id="sample-C", pending_dispatch=None,
+                                                       resume_sent=True, status="resume_verified"))
+        self.refused()
+        write(old, dict(previous, dispatch_verified_at="2020-04-14T12:35:00Z"))
+        self.assertEqual(self.claim().returncode, 0)
+
+    def test_passive_legacy_observation_does_not_require_dispatch_chronology(self):
+        self.duplicate(detected_at="2020-04-14T11:00:00Z", quota_reset_at="2020-04-14T12:30:00Z",
+                       next_wake_at="2020-04-14T12:31:00Z", status="watching_existing_run",
+                       observed_resume={"observed_at": "unknown"})
+        result = self.claim()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        marker = Path(json.loads(result.stdout)["claim_path"])
+        self.assertEqual(json.loads(marker.read_bytes())["attempt_number"], 1)
+
     def test_newer_distinct_event_blocks_stale_state(self):
         self.duplicate(detected_at="2020-04-15T17:10:00Z", quota_reset_at="2020-04-15T17:30:00Z",
                        next_wake_at="2020-04-15T17:31:00Z")
@@ -216,26 +298,25 @@ class DesktopClaimTests(unittest.TestCase):
     def test_earlier_claim_counts_toward_budget_when_event_counter_is_zero(self):
         self.state["max_resume_attempts_per_session"] = 1
         self.store_state()
-        self.assertEqual(self.claim().returncode, 0)
-        reset = "2020-04-15T13:30:00Z"
-        wake = "2020-04-15T13:31:00Z"
-        other = self.duplicate(detected_at=WAKE, quota_reset_at=reset, next_wake_at=wake)
-        self.state.update(active_resume_event_path=str(other), next_wake_at=wake)
-        self.session.update(event_path=str(other), quota_reset_at=reset)
+        self.claim_at_historical_wake()
+        write(self.event, dict(self.record, observed_resume={"observed_at": "2020-04-15T12:40:00Z"}))
+        callback = self.book_later_window()
+        self.refused(**callback)
+        self.state["max_resume_attempts_per_session"] = 2
         self.store_state()
-        self.refused(event=other, reset=reset, wake=wake)
+        self.assertEqual(self.claim(**callback).returncode, 0)
 
     def test_historical_session_counter_plus_unverified_claim_exhaust_budget(self):
         self.state["max_resume_attempts_per_session"] = 2
         self.session.update(resume_attempts=1, last_dispatch_evidence={"verified_at": "2019-04-01T12:00:00Z"})
         self.store_state()
-        self.assertEqual(self.claim().returncode, 0)
-        reset, wake = "2020-04-15T13:30:00Z", "2020-04-15T13:31:00Z"
-        other = self.duplicate(detected_at=WAKE, quota_reset_at=reset, next_wake_at=wake)
-        self.state.update(active_resume_event_path=str(other), next_wake_at=wake)
-        self.session.update(event_path=str(other), quota_reset_at=reset)
+        self.claim_at_historical_wake()
+        write(self.event, dict(self.record, observed_resume={"observed_at": "2020-04-15T12:40:00Z"}))
+        callback = self.book_later_window()
+        self.refused(**callback)
+        self.state["max_resume_attempts_per_session"] = 3
         self.store_state()
-        self.refused(event=other, reset=reset, wake=wake)
+        self.assertEqual(self.claim(**callback).returncode, 0)
 
     def test_archived_events_cannot_be_dispatched_again(self):
         # Exercise each saved event in isolation so another archived record cannot

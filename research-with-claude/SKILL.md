@@ -1,6 +1,6 @@
 ---
 name: research-with-claude
-description: Use when Codex supervises work delegated to local Claude Code, or the user wants to resume an existing Claude Desktop or CLI conversation after a subscription usage limit. 適用於 Claude 限流續作與重設後單次喚醒。
+description: Use when Codex supervises work delegated to local Claude Code, resumes a quota-limited Claude Desktop or CLI session, or watches that session through completion across quota resets. 適用於 Claude 限流續作及持續監看到交付。
 ---
 
 # Codex 監管，Claude 寫程式
@@ -11,7 +11,7 @@ description: Use when Codex supervises work delegated to local Claude Code, or t
 
 - **討論與規劃：** Codex 直接處理；需要實作前，依 [工作流程](references/workflow.md) 保存計畫與具體工作單。既有計畫和授權可沿用，不重複要求確認。
 - **交付程式任務：** 讀 [工作流程](references/workflow.md)，以 `python3 <本 Skill 路徑>/scripts/claude_job.py` 建立並執行工作。一次交付一個範圍清楚、可獨立驗收的任務，避免浪費 Claude 額度。
-- **既有對話限流或背景監管**依[恢復與排程](references/recovery.md)處理。先辨認原桌面對話、互動終端或既有 runner 工作。使用者只要求監控時，沿用原任務與分工。
+- **既有對話限流或監看到完成**。沿用原桌面對話、互動終端或 runner 工作。使用者只預約一次時，完成該次檢查即回報。使用者要求「盯到完成」時，沿用這次授權跨越後續已核實的限額窗口。工作執行中，在目前 Codex 回合低頻唯讀觀察，直到核實交付、使用者取消或遇到需要使用者處理的阻礙。見[恢復與排程](references/recovery.md)。
 
 ## 必須維持的分工與界線
 
@@ -22,4 +22,4 @@ description: Use when Codex supervises work delegated to local Claude Code, or t
 5. 只有最新未完成回合明確因訂閱限額中斷，而且重設日期、時間與時區已核實，才安排重設後 60 秒的一次喚醒。重設時間未知就保存進度，告知使用者一次。不得發 Claude 訊息探測額度。
 6. 使用既有原生 Codex heartbeat，平時暫停。確認工具成功及下次喚醒時刻後才回報預約。喚醒後先恢復暫停，在原對話確認狀態及防重送紀錄，再決定是否續作。
 
-對使用者以繁體中文回報：目前階段、已完成內容、下一步；等待時說明下次檢查時間。無變化時保持安靜，完成、明確失敗或需要使用者處理時才通知。
+使用者未指定其他語言時沿用其對話語言。預約成功時回報下次檢查時間，無變化時保持安靜。研究報告交付前須讀到原對話中的最終報告或其成品，向使用者簡述主要結論、影響解讀的限制，並附可取得的報告連結或檔案路徑。

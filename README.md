@@ -48,7 +48,9 @@ Check one minute after reset, continue the same task, then pause again.
 
 Replace the bracketed fields. Codex should confirm the booking or explain why it cannot schedule it.
 
-Report each new limit manually. Only one session can have a pending booking. A confirmed reset time gives one check 60 seconds later. An unknown reset leaves the schedule paused. On Desktop, Codex uses the latest interrupted turn’s quota-specific retry button when available. It leaves drafts, questions and active work alone. If the Mac is locked, unlock it and request another check in the same Codex chat.
+For a one-time resume, report the limit manually. To supervise the same job through delivery, say “Watch this conversation until the report is finished, handle any new subscription limits, and give me a short summary with the report link.” Codex watches the active run in the current chat. Each confirmed interruption with a new reset time gets one check 60 seconds after reset. A usage warning alone leaves the work running.
+
+Only one session can have a pending booking. An unknown reset leaves the schedule paused. On Desktop, Codex uses the latest interrupted turn’s quota-specific retry button when available. It leaves drafts, questions and active work alone. If the Mac is locked, unlock it and request another check in the same Codex chat. At delivery, Codex opens the result and summarizes its findings and limitations.
 
 **Cancel:** “Cancel the pending Claude resume.”
 
